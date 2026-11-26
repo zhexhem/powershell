@@ -1,4 +1,3 @@
-
 #Requires -Version 5.1
 
 <#
@@ -27,7 +26,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$Root = $PSScriptRoot,
+    [string]$Root,
     [switch]$Force
 )
 
@@ -35,7 +34,12 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 if ([string]::IsNullOrWhiteSpace($Root)) {
-    $Root = Join-Path $HOME 'PowerShell'
+    if ($PSScriptRoot) {
+        $Root = $PSScriptRoot
+    }
+    else {
+        $Root = Join-Path $HOME 'PowerShell'
+    }
 }
 
 $Root = [System.IO.Path]::GetFullPath($Root)
@@ -57,9 +61,9 @@ $directories = @(
 # PROJECT FILES
 # ============================================
 
-$files = [ordered]@{
+$files = [ordered]@{}
 
-'modules/autocomplete.ps1' = @'
+$files['modules/autocomplete.ps1'] = @'
 # ============================================
 # AUTOCOMPLETE ENGINE
 # ============================================
@@ -129,7 +133,7 @@ function Initialize-Autocomplete {
 }
 '@
 
-'modules/predictions.ps1' = @'
+$files['modules/predictions.ps1'] = @'
 # ============================================
 # PSREADLINE PREDICTIONS
 # ============================================
@@ -166,17 +170,17 @@ if ($parameters.ContainsKey('PredictionViewStyle')) {
 }
 '@
 
-'modules/aliases.ps1' = @'
+$files['modules/aliases.ps1'] = @'
 # ============================================
 # POWERSHELL ALIASES
 # ============================================
 
-Set-Alias ll Get-ChildItem -Option AllScope
-Set-Alias la Get-ChildItem -Option AllScope
-Set-Alias which Get-Command
-Set-Alias grep Select-String
-Set-Alias touch New-Item
-Set-Alias cls Clear-Host
+Set-Alias ll Get-ChildItem -Option AllScope -Force
+Set-Alias la Get-ChildItem -Option AllScope -Force
+Set-Alias which Get-Command -Option AllScope -Force
+Set-Alias grep Select-String -Option AllScope -Force
+Set-Alias touch New-Item -Option AllScope -Force
+Set-Alias cls Clear-Host -Option AllScope -Force
 
 function Edit-Profile {
     notepad.exe $PROFILE
@@ -191,7 +195,7 @@ function Update-Modules {
 }
 '@
 
-'modules/functions.ps1' = @'
+$files['modules/functions.ps1'] = @'
 # ============================================
 # UTILITY FUNCTIONS
 # ============================================
@@ -221,8 +225,15 @@ function Reload-Completion {
     [CmdletBinding()]
     param()
 
-    . (Join-Path $HOME 'PowerShell/Microsoft.PowerShell_profile.ps1')
-    Write-Host 'Completion configuration reloaded.'
+    $profileFile = Join-Path $HOME 'PowerShell/Microsoft.PowerShell_profile.ps1'
+
+    if (Test-Path $profileFile) {
+        . $profileFile
+        Write-Host 'Completion configuration reloaded.'
+    }
+    else {
+        Write-Warning "Profile not found: $profileFile"
+    }
 }
 
 function Get-PythonEnvironments {
@@ -233,7 +244,7 @@ function Get-PythonEnvironments {
 }
 '@
 
-'completions/git.ps1' = @'
+$files['completions/git.ps1'] = @'
 # ============================================
 # GIT COMPLETION
 # ============================================
@@ -281,7 +292,7 @@ Register-ArgumentCompleter -Native -CommandName git -ScriptBlock {
 }
 '@
 
-'completions/docker.ps1' = @'
+$files['completions/docker.ps1'] = @'
 # ============================================
 # DOCKER COMPLETION
 # ============================================
@@ -337,7 +348,7 @@ Register-ArgumentCompleter -Native -CommandName docker -ScriptBlock {
 }
 '@
 
-'completions/python.ps1' = @'
+$files['completions/python.ps1'] = @'
 # ============================================
 # PYTHON COMPLETION
 # ============================================
@@ -368,7 +379,7 @@ Register-ArgumentCompleter -Native -CommandName python, python3, py -ScriptBlock
 }
 '@
 
-'completions/go.ps1' = @'
+$files['completions/go.ps1'] = @'
 # ============================================
 # GO COMPLETION
 # ============================================
@@ -414,7 +425,7 @@ Register-ArgumentCompleter -Native -CommandName go -ScriptBlock {
 }
 '@
 
-'completions/custom.ps1' = @'
+$files['completions/custom.ps1'] = @'
 # ============================================
 # CUSTOM COMPLETIONS
 # ============================================
@@ -450,7 +461,7 @@ Register-CustomCompleter -CommandName ruff -Values @(
 )
 '@
 
-'Microsoft.PowerShell_profile.ps1' = @'
+$files['Microsoft.PowerShell_profile.ps1'] = @'
 # ============================================
 # POWERSHELL AUTOCOMPLETE PROFILE
 # ============================================
@@ -507,7 +518,8 @@ if (Get-Module -ListAvailable Terminal-Icons) {
 }
 '@
 
-'install.ps1' = @'
+# NOTE: install.ps1 deliberately avoids a nested here-string.
+$files['install.ps1'] = @'
 # ============================================
 # AUTOCOMPLETE INSTALLER
 # ============================================
@@ -536,13 +548,32 @@ try {
             Out-Null
 
         if (Test-Path $sourcePath) {
-            Copy-Item "$sourcePath/*" $targetPath -Recurse -Force
+            Get-ChildItem -Path $sourcePath -Recurse -Force |
+                ForEach-Object {
+                    $rel = $_.FullName.Substring($sourcePath.Length).TrimStart('\', '/')
+                    $dest = Join-Path $targetPath $rel
+
+                    if ($_.PSIsContainer) {
+                        New-Item -ItemType Directory -Path $dest -Force |
+                            Out-Null
+                    }
+                    else {
+                        $destDir = Split-Path $dest -Parent
+                        New-Item -ItemType Directory -Path $destDir -Force |
+                            Out-Null
+                        Copy-Item $_.FullName $dest -Force
+                    }
+                }
         }
     }
 
     $mainProfile = Join-Path $Source 'Microsoft.PowerShell_profile.ps1'
 
-    Copy-Item $mainProfile $Destination -Force
+    if ((Test-Path $mainProfile) -and
+        ([System.IO.Path]::GetFullPath($mainProfile) -ne
+         [System.IO.Path]::GetFullPath((Join-Path $Destination 'Microsoft.PowerShell_profile.ps1')))) {
+        Copy-Item $mainProfile $Destination -Force
+    }
 
     if (-not (Get-Module -ListAvailable PSReadLine)) {
         Install-Module PSReadLine -Scope CurrentUser -Force
@@ -560,28 +591,37 @@ try {
 
     $content = Get-Content $ProfilePath -Raw
 
-    if ($content -like "*$Marker*") {
-        if (-not $Force) {
-            Write-Host 'Profile loader already exists.' -ForegroundColor Yellow
-            return
-        }
+    if ($null -eq $content) {
+        $content = ''
+    }
 
-        Copy-Item $ProfilePath "$ProfilePath.bak" -Force
+    $hasMarker = $content -like "*$Marker*"
+
+    if ($hasMarker -and -not $Force) {
+        Write-Host 'Profile loader already exists. Use -Force to refresh.' -ForegroundColor Yellow
     }
     else {
-        Copy-Item $ProfilePath "$ProfilePath.bak" -Force
-    }
+        Copy-Item $ProfilePath "$ProfilePath.bak" -Force -ErrorAction SilentlyContinue
 
-    if ($content -notlike "*$Marker*") {
-        Add-Content -Path $ProfilePath -Value @'
+        if ($hasMarker) {
+            # Remove previous loader block, then re-append a fresh one.
+            $pattern = '(?ms)^\s*# PowerShell Autocomplete Engine.*?\r?\n\}\r?\n'
+            $content = [regex]::Replace($content, $pattern, '')
+        }
 
-# PowerShell Autocomplete Engine
-$autocompleteProfile = Join-Path $HOME 'PowerShell/Microsoft.PowerShell_profile.ps1'
+        $loaderLines = @(
+            ''
+            '# PowerShell Autocomplete Engine'
+            '$autocompleteProfile = Join-Path $HOME ''PowerShell/Microsoft.PowerShell_profile.ps1'''
+            ''
+            'if (Test-Path $autocompleteProfile) {'
+            '    . $autocompleteProfile'
+            '}'
+        )
 
-if (Test-Path $autocompleteProfile) {
-    . $autocompleteProfile
-}
-'@
+        $newContent = ($content.TrimEnd() + [Environment]::NewLine + ($loaderLines -join [Environment]::NewLine) + [Environment]::NewLine)
+
+        Set-Content -Path $ProfilePath -Value $newContent -Encoding UTF8
     }
 
     Write-Host 'Autocomplete installed successfully.' -ForegroundColor Green
@@ -593,8 +633,6 @@ catch {
     exit 1
 }
 '@
-
-}
 
 # ============================================
 # CREATE DIRECTORIES
